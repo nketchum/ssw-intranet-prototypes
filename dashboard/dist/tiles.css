@@ -273,12 +273,18 @@ button:where(:has(.svgHeart--filled)):focus:not(:focus-visible) path {
   clear: both;
 }
 
+/* NK: no grid on mobile view, nor controls */
 @media (max-width: 999px) {
   .viewModeSwitcher__list {
     display: none;
   }
-  
+
   .tileList--grid {
     display: block;
   }
+}
+
+/* NK: we're removing user-customizable colors */
+.tile__action--theme {
+  display: none !important;
 }
