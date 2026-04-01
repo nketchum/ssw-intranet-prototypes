@@ -1,0 +1,2 @@
+Landing page: https://ssw.hs.to/design-system/components/detail/landing.html
+Text page: https://ssw.hs.to/design-system/components/detail/text.html
