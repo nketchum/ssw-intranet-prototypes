@@ -272,3 +272,13 @@ button:where(:has(.svgHeart--filled)):focus:not(:focus-visible) path {
 .tile__link {
   clear: both;
 }
+
+@media (max-width: 999px) {
+  .viewModeSwitcher__list {
+    display: none;
+  }
+  
+  .tileList--grid {
+    display: block;
+  }
+}
