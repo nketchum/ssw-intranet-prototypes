@@ -1,0 +1,660 @@
+--- src/js/prototype.js	(original — Headscape)
++++ dist/prototype.js	(customized — SSW)
+@@ -10,110 +10,604 @@
+ 
+ (function ($) {
+ 
++	// Maximum tiles shown per section before truncation.
++	// Must match the CSS :nth-child(n+N+1) rule in tiles.css.
++	let TILE_LIMIT = 6;
++
++	// Theme modifier classes used by Headscape's tile--{color} pattern.
++	let THEME_CLASSES = 'tile--blue tile--navy tile--yellow tile--pink tile--grey';
++
++	// --- Interaction logging ---
++
++	let log = function (action, detail) {
++		console.log('[Dashboard]', action + (detail ? ' — ' + detail : ''));
++	}
++
++	// --- Edit mode toggle ---
++
+ 	let initPrototype = function () {
++		$(document).on('click', '#editDashboard', function () {
++			// Only toggle edit mode on the editable tile list, not all .tileList elements.
++			// Other sections have display-only tiles with no edit controls.
++			let $list = $('#tileList');
++			$list.toggleClass('tileList--edit');
++			let isEditing = $list.hasClass('tileList--edit');
++			log('Edit mode', isEditing ? 'entered' : 'exited');
++			$(this).text(isEditing ? 'Finish Editing' : 'Edit Dashboard');
++			$(this).attr('aria-expanded', isEditing); // NK: Toggle aria-expanded for accessibility
+ 
++			// Toggle page-level edit state on <main> so CSS can show/hide
++			// elements outside the tileList (e.g. section mover arrows)
++			$('#main-content').toggleClass('dashboard--editing', isEditing);
++
++			// Auto-expand/collapse tile truncation so all tiles are
++			// accessible for reorder during edit mode
++			let $showAllBtn = $list.siblings('.tileList__showAll');
++			if (isEditing) {
++				$list.addClass('tileList--expanded');
++				$showAllBtn.hide();
++			} else {
++				$list.removeClass('tileList--expanded');
++				$showAllBtn.text('All').show();
++			}
++
++			updateChevronRotation();
++		});
+ 	};
+ 
++	// --- View mode switching ---
++
++	// Rotate chevron SVGs to match the current view mode:
++	// grid = left/right (0deg), list = up/down (90deg clockwise)
++	let updateChevronRotation = function () {
++		let isGrid = $('.tileList').hasClass('tileList--grid');
++		let rotation = isGrid ? 'rotate(0deg)' : 'rotate(90deg)';
++		$('.tile__action--moveUp svg, .tile__action--moveDown svg').css('transform', rotation);
++	}
++
+ 	let initViewModeSwitcher = function () {
+ 		// load / set prefs for viewMode?
+ 
++		// Headscape's original excluded .tileList--edit because edit was a
++		// separate page. We merged into one page, so one handler covers both.
+ 		$(document).on('change', 'input[name="viewModeSwitcher__radio"]', function () {
+ 			let viewMode = $(this).val();
++			log('View mode', viewMode);
+ 
+-			if ('list' === viewMode) {
+-				$('.tileList').not(".tileList--edit").each(function () {
+-					$(this).removeClass('tileList--grid');
+-				});
+-			} else if ('grid' === viewMode) {
+-				$('.tileList').not(".tileList--edit").each(function () {
+-					$(this).addClass('tileList--grid');
+-				});
+-			}
++			$('.tileList').toggleClass('tileList--grid', viewMode === 'grid');
+ 
+-			// save prefs to cookie/account?
++			updateChevronRotation();
++			saveDashboardState(); // persist view mode preference
+ 		});
+ 	}
+ 
++	// --- Tile reordering ---
++
++	// NK: Added for accessibility — updates disabled state on first/last move buttons after reorder
++	let updateMoveButtons = function (list) {
++		let items = list.children();
++		let lastIndex = items.length - 1;
++		items.each(function (index) {
++			$(this).find('.tile__action--moveUp').prop('disabled', index === 0);
++			$(this).find('.tile__action--moveDown').prop('disabled', index === lastIndex);
++		});
++	}
++
++	// NK: Added for accessibility — announces tile reorder to screen readers via aria-live region
++	let announceTileMove = function (item, list) {
++		let position = item.index() + 1;
++		let total = list.children().length;
++		let tileName = item.find('.tile__link').text().trim();
++		$('#tileAnnounce').text(tileName + ', moved to position ' + position + ' of ' + total);
++	}
++
++	// FLIP animation for DOM reordering (tiles and sections)
++	//
++	// CSS can't animate DOM moves (insertBefore/insertAfter destroy the
++	// element's layout position), so we use the FLIP technique:
++	//   1. capturePositions() — record every element's bounding rect before the move
++	//   2. (the DOM move happens)
++	//   3. animateFlip() — compare old vs new rects, apply an inverse translate,
++	//      then transition to the final position
++	//
++	// For tiles: pass list.find('.tile') — .tileList > li uses display:contents
++	// (main.css) so the <li> has no box; we measure the .tile div inside.
++	// For sections: pass $('.moveableSection') directly.
++
++	let reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
++
++	let capturePositions = function (elements) {
++		let positions = new Map();
++		elements.each(function () {
++			positions.set(this, this.getBoundingClientRect());
++		});
++		return positions;
++	}
++
++	let animateFlip = function (elements, oldPositions) {
++		if (reducedMotion) return;
++
++		elements.each(function () {
++			let el = this;
++			let oldRect = oldPositions.get(el);
++			if (!oldRect) return;
++
++			let newRect = el.getBoundingClientRect();
++			let dx = oldRect.left - newRect.left;
++			let dy = oldRect.top - newRect.top;
++
++			if (dx === 0 && dy === 0) return;
++
++			// Invert: snap to old position instantly (no transition)
++			el.style.transition = 'none';
++			el.style.transform = 'translate(' + dx + 'px, ' + dy + 'px)';
++
++			// Force reflow so the browser registers the starting transform
++			el.offsetHeight;
++
++			// Play: animate to the real (new) position
++			el.style.transition = 'transform 200ms ease';
++			el.style.transform = '';
++
++			// Clean up inline styles once the animation finishes
++			el.addEventListener('transitionend', function handler() {
++				el.style.transition = '';
++				el.removeEventListener('transitionend', handler);
++			});
++		});
++	}
++
+ 	let initTileMover = function () {
+-		$(document).on('click', '.tile__action--moveUp', function () {
++		$(document).on('click', '.tile__action--moveUp, .tile__action--moveDown', function () {
++			let isUp = $(this).hasClass('tile__action--moveUp');
+ 			let list = $(this).closest('.tileList');
+ 			let item = $(this).closest('.tileList__item');
++			let index = item.index();
++			let canMove = isUp ? index > 0 : index < list.children().length - 1;
+ 
+-			if (item.index() > 0) {
+-				let previousItem = list.children().eq(item.index() - 1);
+-				item.insertBefore(previousItem);
++			if (canMove) {
++				log('Tile move ' + (isUp ? 'up' : 'down'), item.find('.tile__link').text().trim());
++				let sibling = list.children().eq(isUp ? index - 1 : index + 1);
++				let tiles = list.find('.tile');
++				let positions = capturePositions(tiles);
++				if (isUp) { item.insertBefore(sibling); } else { item.insertAfter(sibling); }
++				animateFlip(tiles, positions);
+ 				$(this).focus();
+-
+-				// callback to save?
++				updateMoveButtons(list);
++				announceTileMove(item, list);
++				saveDashboardState(); // persist tile order
+ 			}
+ 		});
++	}
+ 
+-		$(document).on('click', '.tile__action--moveDown', function () {
+-			let list = $(this).closest('.tileList');
+-			let listItems = list.children().length;
+-			let item = $(this).closest('.tileList__item');
++	// --- Section reordering (moveable sections) ---
+ 
+-			if (item.index() < listItems - 1) {
+-				let nextItem = list.children().eq(item.index() + 1);
+-				item.insertAfter(nextItem);
+-				$(this).focus();
++	// NK: Updates disabled state on first/last section mover buttons.
++	// The first section's "up" and last section's "down" should be disabled
++	// so users know they can't move beyond the boundary.
++	let updateSectionMoverButtons = function () {
++		let sections = $('.moveableSection');
++		let lastIndex = sections.length - 1;
++		sections.each(function (index) {
++			// Each section has two .moveableSection__moverButton: up (first) and down (second)
++			let buttons = $(this).find('.moveableSection__moverButton');
++			buttons.eq(0).prop('disabled', index === 0);       // up button
++			buttons.eq(1).prop('disabled', index === lastIndex); // down button
++		});
++	}
+ 
+-				// callback to save?
++	// NK: Announces section reorder to screen readers via aria-live region
++	let announceSectionMove = function (section) {
++		let position = section.index('.moveableSection') + 1;
++		let total = $('.moveableSection').length;
++		let sectionName = section.find('.moveableSection__title').text().trim();
++		$('#tileAnnounce').text(sectionName + ' section, moved to position ' + position + ' of ' + total);
++	}
++
++	let initSectionMover = function () {
++		// Moveable section buttons are ordered: first = up, second = down.
++		// We use index within the parent .moveableSection__mover to distinguish.
++		$(document).on('click', '.moveableSection__moverButton', function () {
++			let section = $(this).closest('.moveableSection');
++			let isUp = $(this).index() === 0;
++			let sibling = isUp ? section.prev('.moveableSection') : section.next('.moveableSection');
++
++			if (sibling.length) {
++				let sectionName = section.find('.moveableSection__title').text().trim();
++				log('Section move ' + (isUp ? 'up' : 'down'), sectionName);
++				let allSections = $('.moveableSection');
++				let positions = capturePositions(allSections);
++				if (isUp) { section.insertBefore(sibling); } else { section.insertAfter(sibling); }
++				animateFlip($('.moveableSection'), positions);
++				$(this).focus();
++				updateSectionMoverButtons();
++				announceSectionMove(section);
++				saveDashboardState(); // persist section order
+ 			}
+ 		});
+ 	}
+ 
+-	let initFavorites = function () {
+-		$(document).on('click', '.tile__action--favorite', function () {
+-			let isFavorite = $(this).attr('data-favorite');
++	// --- Tile truncation (show max TILE_LIMIT per section) ---
+ 
+-			if (isFavorite === 'true') {
+-				let newLabel = 'Favorite this page';
+-				$(this).attr('data-favorite', false);
+-				$(this).attr('title', newLabel);
+-				$(this).attr('aria-label', newLabel);
+-				$(this).find('.visually-hidden').text(newLabel);
+-				$(this).find('.svgHeart--filled').addClass('svgHeart').removeClass('svgHeart--filled');
++	// NK: Caps each section at TILE_LIMIT visible tiles. Sections with more
++	// get a toggle button ("All" / "Show Less") injected after the tile list.
++	// CSS hides items beyond TILE_LIMIT via :nth-child(n+7); JS toggles
++	// tileList--expanded. The CSS rule must stay in sync with TILE_LIMIT.
++
++	// Show or hide "All" buttons based on current tile count per section.
++	// Called on page load and after any tile add/remove (via saveDashboardState).
++	let updateTileLimits = function () {
++		$('.moveableSection').each(function () {
++			let $list = $(this).find('.tileList');
++			let $btn = $list.siblings('.tileList__showAll');
++			let count = $list.children().length;
++
++			if (count > TILE_LIMIT) {
++				$btn.show();
+ 			} else {
+-				let newLabel = 'Remove from favorites';
+-				console.log(newLabel);
+-				$(this).attr('data-favorite', true);
+-				$(this).attr('title', newLabel);
+-				$(this).attr('aria-label', newLabel);
+-				$(this).find('.visually-hidden').text(newLabel);
+-				$(this).find('.svgHeart').addClass('svgHeart--filled').removeClass('svgHeart');
++				$list.removeClass('tileList--expanded');
++				$btn.text('All').hide();
++			}
++		});
++	}
++
++	let initTileLimit = function () {
++		$('.moveableSection').each(function () {
++			let $list = $(this).find('.tileList');
++
++			let $btn = $('<button class="button button--sm button--outline-tiertiary tileList__showAll">All</button>');
++			$list.after($btn);
++
++			// Hide by default — updateTileLimits() will show if needed
++			$btn.hide();
++
++			$btn.on('click', function () {
++				let isExpanded = $list.hasClass('tileList--expanded');
++				log('Tile truncation', isExpanded ? 'collapsed' : 'expanded');
++				let el = $list[0];
++
++				// Capture height before toggle
++				let oldHeight = el.getBoundingClientRect().height;
++
++				if (isExpanded) {
++					$list.removeClass('tileList--expanded');
++					$(this).text('All');
++				} else {
++					$list.addClass('tileList--expanded');
++					$(this).text('Show Less');
++				}
++
++				if (reducedMotion) return;
++
++				// Capture height after toggle, then FLIP the container height
++				let newHeight = el.getBoundingClientRect().height;
++				if (oldHeight === newHeight) return;
++
++				el.style.overflow = 'hidden';
++				el.style.transition = 'none';
++				el.style.height = oldHeight + 'px';
++
++				el.offsetHeight; // force reflow
++
++				el.style.transition = 'height 200ms ease';
++				el.style.height = newHeight + 'px';
++
++				el.addEventListener('transitionend', function handler() {
++					el.style.transition = '';
++					el.style.height = '';
++					el.style.overflow = '';
++					el.removeEventListener('transitionend', handler);
++				});
++			});
++		});
++	}
++
++	// --- Section visibility ---
++
++	// Hide sections that have no tiles, show sections that do.
++	// Runs on page load and after any favorite add/remove.
++	let updateSectionVisibility = function () {
++		$('.moveableSection').each(function () {
++			let hasTiles = $(this).find('.tileList__item').length > 0;
++			$(this).toggle(hasTiles);
++		});
++	}
++
++	// --- Favorites ---
++
++	// Helper: set the visual favorite state on a favorite button element.
++	// Used to keep hearts in sync across sections for the same tile ID.
++	let setFavoriteState = function (btn, isFavorite) {
++		let label = isFavorite ? 'Remove from favorites' : 'Favorite this page';
++		btn.attr({ 'data-favorite': isFavorite, 'aria-pressed': isFavorite, 'title': label, 'aria-label': label });
++		btn.find('.visually-hidden').text(label);
++		if (isFavorite) {
++			btn.find('.svgHeart').addClass('svgHeart--filled').removeClass('svgHeart');
++		} else {
++			btn.find('.svgHeart--filled').addClass('svgHeart').removeClass('svgHeart--filled');
++		}
++	}
++
++	// Fade out a tile from a list, then remove it and FLIP remaining tiles.
++	let removeFavoriteTile = function (item, list) {
++		if (reducedMotion) {
++			item.remove();
++			updateMoveButtons(list);
++			saveDashboardState();
++			return;
++		}
++
++		let tileEl = item.find('.tile')[0];
++		tileEl.style.transition = 'opacity 200ms ease';
++		tileEl.style.opacity = '0';
++
++		tileEl.addEventListener('transitionend', function handler() {
++			tileEl.removeEventListener('transitionend', handler);
++			let tiles = list.find('.tile');
++			let positions = capturePositions(tiles);
++			item.remove();
++			animateFlip(tiles, positions);
++			updateMoveButtons(list);
++			saveDashboardState();
++		});
++	}
++
++	// HTML for the edit controls (theme picker + move buttons) that only
++	// favorites tiles have. Injected when a tile is added to favorites
++	// from another section whose tiles lack these controls.
++	//
++	// NK: This is really ugly. It would work, but it's a lot of loose
++	// html code to stick into a javascript variable. Perhaps the js should load
++	// a twig file from the theme layer, or something similar.
++	let editControlsHtml =
++		'<li class="tile__actionListItem">' +
++			'<details class="tile__actionDropdown">' +
++				'<summary class="tile__action  tile__action--theme" title="Change tile theme" aria-label="Change tile theme">' +
++					'<span class="visually-hidden">Change tile theme</span>' +
++					'<i class="icon" aria-hidden="true">' +
++						'<svg width="17" height="17" viewBox="0 0 17 17" fill="none" xmlns="http://www.w3.org/2000/svg">' +
++							'<path d="M16.3538 12.9795L14.9012 9.39618V9.32727L8.64509 3.68811V2.26397C8.6429 2.03616 8.59543 1.81055 8.50493 1.59784C8.40581 1.3887 8.26113 1.19963 8.07948 1.04181C7.89782 0.883985 7.68288 0.760625 7.44737 0.679032C7.21264 0.594648 6.96089 0.555524 6.70836 0.564182C6.46024 0.562655 6.21426 0.605579 5.98471 0.690461C5.75515 0.775342 5.54659 0.90049 5.37115 1.05863C5.1957 1.21678 5.05686 1.40477 4.96269 1.61169C4.86852 1.8186 4.8209 2.04032 4.82259 2.26397V6.00809L0.923651 9.4536C0.571843 9.77951 0.375 10.2163 0.375 10.671C0.375 11.1257 0.571843 11.5625 0.923651 11.8884L5.54887 16.0575C5.72725 16.2194 5.94004 16.3481 6.17321 16.4365C6.63931 16.6052 7.15965 16.6052 7.62576 16.4365C7.85952 16.3485 8.0717 16.2197 8.2501 16.0575L14.5317 10.4069L13.6908 12.9336C13.6527 13.108 13.6527 13.2875 13.6908 13.4619C13.7328 13.6365 13.8156 13.8018 13.9329 13.9443C14.0577 14.0832 14.2081 14.2004 14.3788 14.2888C14.5572 14.3692 14.7534 14.4151 14.9522 14.4266C15.1624 14.4383 15.3725 14.4027 15.5638 14.3233C15.7541 14.2457 15.9236 14.1321 16.0607 13.9902C16.2003 13.846 16.2968 13.672 16.341 13.4849C16.3818 13.3183 16.3856 13.1472 16.3538 12.9795ZM6.16047 2.26397C6.14178 2.18833 6.14178 2.10991 6.16047 2.03427C6.19632 1.96056 6.24833 1.89415 6.31337 1.83902C6.38244 1.78983 6.45989 1.75105 6.54272 1.72417C6.6309 1.7071 6.7221 1.7071 6.81029 1.72417C6.96494 1.73494 7.10991 1.7962 7.21802 1.89645C7.31815 2.00197 7.37247 2.13661 7.37092 2.27545V3.72257L6.09676 4.87107L6.16047 2.26397ZM7.43463 15.2995C7.38079 15.3576 7.31027 15.4013 7.23076 15.4258C7.15451 15.4562 7.07205 15.4719 6.98867 15.4719C6.9053 15.4719 6.82284 15.4562 6.74658 15.4258C6.6671 15.4013 6.5966 15.3576 6.54272 15.2995L1.9175 11.1419C1.85779 11.0885 1.81039 11.025 1.77805 10.955C1.7457 10.885 1.72905 10.81 1.72905 10.7342C1.72905 10.6584 1.7457 10.5833 1.77805 10.5133C1.81039 10.4434 1.85779 10.3798 1.9175 10.3265L7.46011 5.33047V8.60371C7.36303 8.68391 7.28566 8.78156 7.23299 8.89035C7.18032 8.99915 7.15352 9.11668 7.15432 9.23539C7.13878 9.38654 7.16783 9.53872 7.23854 9.67649C7.30924 9.81427 7.41909 9.93276 7.55695 10.02C7.6948 10.1072 7.85578 10.16 8.02357 10.173C8.19135 10.1861 8.36 10.159 8.51241 10.0944C8.66482 10.0298 8.79559 9.93008 8.89148 9.80528C8.98736 9.68048 9.04496 9.53506 9.05842 9.38374C9.07189 9.23242 9.04076 9.08059 8.96817 8.94361C8.89559 8.80662 8.78413 8.68937 8.64509 8.60371V5.35344L13.5506 9.79815L7.43463 15.2995Z" fill="#999999"/>' +
++						'</svg>' +
++					'</i>' +
++				'</summary>' +
++				'<div class="themePicker">' +
++					'<ul class="themePicker__list">' +
++						'<li class="themePicker__item"><button title="Blue" aria-label="Set blue theme" class="themePicker__option" data-theme="blue"><span class="visually-hidden">Set blue theme</span></button></li>' +
++						'<li class="themePicker__item"><button title="Navy" aria-label="Set navy theme" class="themePicker__option" data-theme="navy"><span class="visually-hidden">Set navy theme</span></button></li>' +
++						'<li class="themePicker__item"><button title="Yellow" aria-label="Set yellow theme" class="themePicker__option" data-theme="yellow"><span class="visually-hidden">Set yellow theme</span></button></li>' +
++						'<li class="themePicker__item"><button title="Pink" aria-label="Set pink theme" class="themePicker__option" data-theme="pink"><span class="visually-hidden">Set pink theme</span></button></li>' +
++						'<li class="themePicker__item"><button title="Grey" aria-label="Set grey theme" class="themePicker__option" data-theme="grey"><span class="visually-hidden">Set grey theme</span></button></li>' +
++					'</ul>' +
++				'</div>' +
++			'</details>' +
++		'</li>' +
++		'<li class="tile__actionListItem">' +
++			'<button class="tile__action  tile__action--moveUp" title="Move ahead" aria-label="Move ahead">' +
++				'<span class="visually-hidden">Move ahead</span>' +
++				'<i class="icon" aria-hidden="true">' +
++					'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">' +
++						'<path d="M10.5 2L4.5 8L10.5 14" stroke="#999" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
++					'</svg>' +
++				'</i>' +
++			'</button>' +
++		'</li>' +
++		'<li class="tile__actionListItem">' +
++			'<button class="tile__action  tile__action--moveDown" title="Move back" aria-label="Move back">' +
++				'<span class="visually-hidden">Move back</span>' +
++				'<i class="icon" aria-hidden="true">' +
++					'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">' +
++						'<path d="M5.5 2L11.5 8L5.5 14" stroke="#999" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
++					'</svg>' +
++				'</i>' +
++			'</button>' +
++		'</li>';
++
++	let initFavorites = function () {
++		$(document).on('click', '.tile__action--favorite', function () {
++			let btn = $(this);
++			let adding = btn.attr('data-favorite') !== 'true';
++			let tile = btn.closest('.tile');
++			let tileId = tile.attr('data-tile-id');
++			let tileName = tile.find('.tile__link').text().trim();
++			let item = btn.closest('.tileList__item');
++			let isInFavorites = item.closest('.moveableSection').attr('data-section-id') === 'favorites';
++			log('Favorite ' + (adding ? 'added' : 'removed'), tileName + ' (tile ' + tileId + ', from ' + (isInFavorites ? 'favorites' : 'other section') + ')');
++
++			// Toggle this button's state
++			setFavoriteState(btn, adding);
++
++			// Sync all other instances of the same tile across sections
++			$('.tile[data-tile-id="' + tileId + '"]').not(tile).each(function () {
++				setFavoriteState($(this).find('.tile__action--favorite'), adding);
++			});
++
++			// If unfavoriting from the favorites section, fade out and remove the tile
++			if (!adding && isInFavorites) {
++				removeFavoriteTile(item, item.closest('.tileList'));
++				return;
+ 			}
++
++			// If unfavoriting from a non-favorites section, remove the
++			// corresponding tile from the favorites list.
++			if (!adding && !isInFavorites) {
++				let favList = $('.moveableSection[data-section-id="favorites"]').find('.tileList');
++				let favItem = favList.find('.tile[data-tile-id="' + tileId + '"]').closest('.tileList__item');
++
++				if (favItem.length) {
++					removeFavoriteTile(favItem, favList);
++					return;
++				}
++			}
++
++			// If favoriting from a non-favorites section, clone the tile
++			// into the favorites list with edit controls added.
++			if (adding && !isInFavorites) {
++				let favList = $('.moveableSection[data-section-id="favorites"]').find('.tileList');
++
++				// Don't add a duplicate if the tile is already in favorites
++				if (favList.find('.tile[data-tile-id="' + tileId + '"]').length) {
++					saveDashboardState();
++					return;
++				}
++
++				// Clone the source <li> and inject edit controls (theme picker + move buttons)
++				let newItem = item.clone();
++				let actionsList = newItem.find('.tile__actionsList');
++				actionsList.append(editControlsHtml);
++
++				// Default new favorites tiles to yellow
++				let newTile = newItem.find('.tile');
++				newTile.removeClass(THEME_CLASSES).addClass('tile--yellow');
++
++				// Append to favorites and animate in
++				favList.append(newItem);
++
++				if (!reducedMotion) {
++					let el = newItem.find('.tile')[0];
++					el.style.opacity = '0';
++					el.offsetHeight; // force reflow
++					el.style.transition = 'opacity 200ms ease';
++					el.style.opacity = '1';
++					el.addEventListener('transitionend', function handler() {
++						el.style.transition = '';
++						el.removeEventListener('transitionend', handler);
++					});
++				}
++
++				updateMoveButtons(favList);
++				saveDashboardState();
++				return;
++			}
++
++			saveDashboardState(); // persist favorite state
+ 		});
+ 	}
+ 
++	// --- Theme picker ---
++
+ 	let initTileThemePicker = function () {
+ 		$(document).on('click', '.themePicker__option:not([checked])', function () {
+ 			let theme = $(this).attr('data-theme');
++			log('Theme changed', theme + ' on ' + $(this).closest('.tile').find('.tile__link').text().trim());
+ 			$(this).closest('.tile__actionDropdown').prop('open', false);
+-			$(this).closest('.tile').removeClass('tile--blue tile--navy tile--yellow tile--pink tile--grey');
+-			$(this).closest('.tile').addClass('tile--' + theme);
++			$(this).closest('.tile').removeClass(THEME_CLASSES).addClass('tile--' + theme);
++			saveDashboardState(); // persist tile color
+ 		});
+ 	}
+ 
+-// --
++	// --- Dashboard state persistence (placeholder for Drupal AJAX) ---
+ 
++	// NK: Reads the current DOM and returns a plain object representing the
++	// full dashboard state. In production, this is what gets POSTed to
++	// Drupal's custom database table so state persists across sessions.
++	//
++	// Relies on data-section-id (on .moveableSection) and data-tile-id
++	// (on .tile inside each .tileList__item) attributes to identify items.
++	let serializeDashboardState = function () {
++		let state = {
++			viewMode: $('input[name="viewModeSwitcher__radio"]:checked').val() || 'grid',
++			sections: []
++		};
++
++		$('.moveableSection').each(function (sectionIndex) {
++			let sectionId = $(this).attr('data-section-id');
++			let section = {
++				id: sectionId,
++				order: sectionIndex,
++				tiles: []
++			};
++
++			// Only serialize tile order for favorites — the other sections
++			// are display-only and their tile order is not user-configurable.
++			if (sectionId === 'favorites') {
++				$(this).find('.tileList__item').each(function (tileIndex) {
++					// Extract the current color from the tile's class list.
++					// Headscape uses tile--{color} modifier classes; default is yellow.
++					let tileClasses = $(this).find('.tile').attr('class') || '';
++					let colorMatch = tileClasses.match(/tile--(blue|navy|yellow|pink|grey)/);
++					let color = colorMatch ? colorMatch[1] : 'yellow';
++
++					section.tiles.push({
++						id: $(this).find('.tile').attr('data-tile-id'),
++						order: tileIndex,
++						color: color,
++						favorite: $(this).find('.tile__action--favorite').attr('data-favorite') === 'true'
++					});
++				});
++			}
++
++			state.sections.push(section);
++		});
++
++		return state;
++	}
++
++	// NK: Serializes dashboard state and sends it to the server.
++	// Currently logs to console for prototype testing.
++	// Replace the console.log with the $.ajax call when Drupal endpoint is ready.
++	let saveDashboardState = function () {
++		updateSectionVisibility();
++		updateTileLimits();
++		let state = serializeDashboardState();
++		console.log('Dashboard state saved:', state);
++
++		// TODO: Drupal AJAX integration
++		// $.ajax({
++		//     url: '/api/dashboard/save',   // Drupal custom route
++		//     method: 'POST',
++		//     contentType: 'application/json',
++		//     data: JSON.stringify(state),
++		//     headers: {
++		//         'X-CSRF-Token': drupalSettings.csrfToken  // Drupal CSRF protection
++		//     }
++		// });
++	}
++
+ 	$(document).ready(function () {
++
++		// TODO: Drupal integration — load saved dashboard state
++		// In production, Drupal should render the HTML server-side in the
++		// user's saved order with saved classes (tile colors, favorites,
++		// view mode, section order). This avoids a client-side flash.
++		//
++		// If client-side hydration is needed instead:
++		// $.ajax({
++		//     url: '/api/dashboard/load',
++		//     method: 'GET',
++		//     headers: { 'X-CSRF-Token': drupalSettings.csrfToken },
++		//     success: function (state) {
++		//         // Re-order sections and tiles to match state.sections[].order
++		//         // Apply tile--{color} classes from state.sections[].tiles[].color
++		//         // Set data-favorite and aria-pressed from state.sections[].tiles[].favorite
++		//         // Check the correct viewModeSwitcher radio from state.viewMode
++		//     }
++		// });
++
+ 		initPrototype();
+ 		initViewModeSwitcher();
+ 		initTileMover();
++		initSectionMover();
+ 		initFavorites();
+ 		initTileThemePicker();
+-	});
++		initTileLimit();
+ 
+-	$(window).on('load', function () {
+-		// correct anything loaded on DOM load which might need adjusting (mostly once images have loaded)
+-	});
++		// Set initial disabled state on first/last section mover buttons
++		updateSectionMoverButtons();
+ 
++		// Hide any sections that have no tiles (e.g. empty favorites on first load)
++		updateSectionVisibility();
+ 
+-// $(window).smartResize(function () {
+-//   // events that need to fire after a window resize (or device rotation)
+-//   Waypoint.refreshAll();
+-// });
++		// Sync view mode class with whichever radio the browser actually has
++		// checked (handles browser form state caching on refresh)
++		let checkedMode = $('input[name="viewModeSwitcher__radio"]:checked').val();
++		if (checkedMode === 'list') {
++			$('.tileList').removeClass('tileList--grid');
++		} else if (checkedMode === 'grid') {
++			$('.tileList').addClass('tileList--grid');
++		}
+ 
++		updateChevronRotation();
++	});
++
+ })
+ (jQuery);

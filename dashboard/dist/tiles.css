@@ -1,0 +1,274 @@
+/* Hide edit-only actions by default */
+.tile__actionListItem:not(.tile__actionListItem--favorite) {
+  display: none;
+}
+
+/* Show edit-only actions in edit mode */
+.tileList--edit .tile__actionListItem:not(.tile__actionListItem--favorite) {
+  display: block;
+}
+
+/* NK: Disabled move buttons — visual indicator for accessibility */
+.tile__action--moveUp:disabled,
+.tile__action--moveDown:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* Chevron SVG rotation transition */
+.tile__action--moveUp svg,
+.tile__action--moveDown svg {
+  transition: transform 150ms ease;
+}
+
+/* NK: Override main.css's fill-based hover on move chevrons.
+   Chevrons use stroke (not fill) for their lines, so main.css's
+   fill: #315D90 floods the shape instead of coloring the lines.
+   Change the stroke to the favorites red (#C2185B) instead. */
+.tile__action--moveUp:hover .icon path,
+.tile__action--moveDown:hover .icon path {
+  fill: none;
+  stroke: #C2185B;
+}
+.tile__action--moveUp:active .icon path,
+.tile__action--moveDown:active .icon path {
+  fill: none;
+  stroke: #C2185B;
+}
+
+/* --- Moveable section movers (up/down arrows on each section) --- */
+
+/* Hidden by default — section reordering is an edit-mode action.
+   display:none removes them from the tab order and accessibility tree. */
+.moveableSection__mover {
+  display: none;
+}
+
+/* Show when the dashboard is in edit mode.
+   dashboard--editing is toggled on <main> by prototype.js.
+   Uses display:flex to match main.css's column layout for the buttons. */
+.dashboard--editing .moveableSection__mover {
+  display: flex;
+
+  /* NK – pull button to the left so heading aligns with tiles */
+  margin-left: -1.75rem;
+}
+
+/* NK: improve arrow widget style by removing white background. */
+.moveableSection__moverButton {
+  background: none;
+  border: none;
+}
+
+/* NK: Disabled section mover buttons — visual indicator for accessibility.
+   First section's "up" and last section's "down" are disabled. */
+.moveableSection__moverButton:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+/* Override main.css hover/focus styles on disabled mover buttons.
+   CSS :hover still applies to disabled buttons (only click is suppressed),
+   so we must explicitly prevent the interactive appearance. */
+.moveableSection__moverButton:disabled:hover,
+.moveableSection__moverButton:disabled:focus {
+  background: transparent;
+}
+.moveableSection__moverButton:disabled:hover .icon path,
+.moveableSection__moverButton:disabled:focus .icon path {
+  fill: #315D90;
+}
+
+/* --- Grid view: fixed 3-column layout --- */
+
+/* NK: Override Headscape's auto-fill column count.
+   main.css uses repeat(auto-fill, minmax(max(20%, 14.125em), 1fr)) which
+   allows 4+ columns on wide screens. The dashboard design calls for a
+   fixed 3-column grid in both view and edit modes. */
+.tileList--grid {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+/**
+@change MH
+add flex-direction: column for grid use case
+*/
+.tileList--grid .tile {
+  flex-direction: column;
+}
+
+/* --- Grid edit mode: stack controls beneath title --- */
+
+/* In grid + edit mode, switch from side-by-side (flex row) to stacked
+   (block) so the edit controls sit below the tile title instead of beside it.
+   main.css uses display:flex + flex-wrap:wrap on .tile, which lays out
+   .tile__content and .tile__actions horizontally. */
+    /**
+  @change MH
+  Cut out the block display, unecessary
+  */
+.tileList--grid.tileList--edit .tile {
+  /* display: block; */
+}
+
+/* Remove the stretch that makes .tile__actions fill remaining row space */
+.tileList--grid.tileList--edit .tile__actions {
+  flex: none;
+}
+
+/* NK: Override Headscape's edit control positioning.
+   Right-align edit controls in grid mode */
+.tileList--grid.tileList--edit .tile__actionsList {
+  justify-content: flex-end;
+}
+
+/* NK: Override Headscape's edit control positioning.
+   Favorite button: retain position in edit mode
+   This is kind of bluntly hard-coded and may not adapt very well */
+.tileList--grid .tile__actionListItem--favorite {
+  position: absolute;
+  right: 0.3rem;
+  top: 0;
+  z-index: 10;
+}
+
+/* Left-align action buttons instead of spreading them evenly.
+   main.css uses flex:1 1 auto on each <li>, which distributes buttons
+   across the full width. */
+.tileList--grid.tileList--edit .tile__actionsList > li {
+  flex: none;
+}
+
+/* --- Favorite button: fix faded-red focus state on mouse click --- */
+/* main.css applies fill: rgba(194,24,91,0.5) on :focus, which lingers
+   after a mouse click until the user clicks elsewhere.
+   :focus:not(:focus-visible) targets mouse/touch focus only — keyboard
+   focus still gets the visual feedback via the original :focus rule. */
+
+/* Unfavorited heart: restore to transparent fill + grey outline */
+button:where(:has(.svgHeart)):focus:not(:focus-visible) path {
+  fill: rgba(255, 255, 255, 0);
+  stroke-width: 2;
+  stroke: #999;
+}
+
+/* Favorited heart: restore to solid red fill, no stroke */
+button:where(:has(.svgHeart--filled)):focus:not(:focus-visible) path {
+  fill: #C2185B;
+  stroke-width: 0;
+}
+
+/* --- Tile truncation (show max 6 per section) --- */
+
+/* Hide tiles beyond the 6th in each list.
+   JS adds tileList--expanded to reveal them, and injects an "All" toggle
+   button after lists that have more than the limit.
+   NOTE: The n+7 value here must equal TILE_LIMIT + 1 from prototype.js. */
+.tileList__item:nth-child(n+7) {
+  display: none;
+}
+
+/* Expanded state — restore display:contents to match main.css's
+   .tileList > li { display: contents } so the grid layout works. */
+.tileList--expanded .tileList__item:nth-child(n+7) {
+  display: contents;
+}
+
+/* Spacing for the JS-injected "All" / "Less" toggle button */
+.tileList__showAll {
+  margin-top: 1rem;
+}
+
+/* --- All button (pull up closer to tile list) --- */
+.tileList__showAll {
+  font-size: 0.7em;
+  margin-top: 0;
+}
+
+/* NK: Override Headscape's edit control positioning.
+   Make sure title does not overlap favorite icon in grid edit mode
+   This is a blunt-force hardcoded margin that may not adapt very well */
+.tileList--grid.tileList--edit .tile__content {
+  margin-right: 2.728rem;
+}
+
+/**
+  @change MH
+  Remove 8em from flex
+*/
+.tile__content {
+  flex: 99 1;
+}
+
+/* NK: Add category info to go along with color.
+   This will need to be improved, perhaps we widen the color border/bar and
+   put this stuff in that area? */
+.tileList .tile {
+  background: white;
+  border-bottom: 2px solid #ddd;
+  margin-bottom: 5px;
+}
+
+.tile {
+  border-left: none;
+  padding-bottom: 5px;
+}
+
+.tile__type {
+  align-items: center;
+  border-bottom-right-radius: 5px;
+  color: #444;
+  display: flex;
+  float: left;
+  font-size: 0.67rem;
+  font-weight: bold;
+  gap: 5px;
+  margin-bottom: 0.67rem;
+  margin-left: -0.75rem;
+  margin-top: -0.75rem;
+  min-width: 85px;
+  padding: 0.25rem;
+  padding-left: 0.75rem;
+  text-transform: uppercase;
+}
+
+.tile--navy .tile__type,
+.tile--pink .tile__type,
+.tile--blue .tile__type,
+.tile--grey .tile__type {
+  color: #fff;
+}
+
+.tile--yellow .tile__type {
+  background-color: #FFCB05;
+}
+
+.tile--navy .tile__type {
+  background-color: #123054;
+}
+
+.tile--pink .tile__type {
+  background-color: #C2185B;
+}
+
+.tile--blue .tile__type {
+  background-color: #315D90;
+}
+
+.tile--grey .tile__type {
+  background-color: #999;
+}
+
+.tile--yellow .tile__type path {
+  fill: #444;
+}
+
+.tile--blue .tile__type path,
+.tile--navy .tile__type path,
+.tile--pink .tile__type path,
+.tile--grey .tile__type path {
+  fill: #fff;
+}
+
+.tile__link {
+  clear: both;
+}

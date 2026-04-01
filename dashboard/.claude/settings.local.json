@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls /Users/nketchum/Desktop/fractal/src/components/detail/*.html)",
+      "Bash(grep -l \"tileList\\\\|tile__action\" /Users/nketchum/Desktop/fractal/src/components/raw/**/*.html)",
+      "Bash(perl -0777 -i -pe 's|<li class=\"\"tileList__item\"\" data-tile-id=\"\"\\(\\\\d+\\)\"\">\\([\\\\s\\\\S]*?\\)<div class=\"\"\\(tile tile--\\\\w+\\)\"\">|<li class=\"\"tileList__item\"\">$2<div class=\"\"$3\"\" data-tile-id=\"\"$1\"\">|g' tiles.html)"
+    ]
+  }
+}

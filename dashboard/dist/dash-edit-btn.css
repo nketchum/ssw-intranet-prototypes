@@ -1,0 +1,37 @@
+/* Adapted from .button .button--sm .button--outline-secondary
+   Changed from <a> to <button>, so native button resets are needed */
+#editDashboard {
+  -webkit-appearance: none;
+     -moz-appearance: none;
+          appearance: none;
+  display: block;
+  float: right;
+  position: relative;
+  margin: 0 0.25rem 1rem 0;
+  padding: 0.725em 1.25em;
+  font-family: inherit;
+  font-size: 0.8em;
+  font-weight: bold;
+  line-height: 1.15;
+  text-decoration: none;
+  text-align: center;
+  text-transform: uppercase;
+  border-radius: 0.5rem;
+  transition: box-shadow 150ms ease-out;
+  box-sizing: border-box;
+  cursor: pointer;
+  color: black;
+  background: white;
+  border: 0.15em solid #FFCB05;
+}
+
+#editDashboard:hover,
+#editDashboard:focus {
+  box-shadow: 0 0 0.2em rgba(0, 0, 0, 0.1), 0 0 1em rgba(0, 0, 0, 0.2);
+}
+
+/* NK: Added for accessibility — visible focus indicator for keyboard users */
+#editDashboard:focus-visible {
+  outline: 0.2rem solid #315D90;
+  outline-offset: 0.15em;
+}
